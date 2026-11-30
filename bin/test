@@ -27,5 +27,11 @@ def check(candidate):
 assert check(profile) == 0
 assert check({**profile, "unexpected": True}) != 0
 assert check({**profile, "log": {}}) != 0
+def with_socket(options):
+    return {**profile, "outbounds": [{"protocol": "vless", "streamSettings": {"sockopt": options}}]}
+assert check(with_socket({"tcpUserTimeout": 5000, "tcpMptcp": True, "mark": 0, "tproxy": "off"})) == 0
+assert check(with_socket({"interface": "eth0"})) != 0
+assert check(with_socket({"mark": 9})) != 0
+assert check({**profile, "outbounds": [{"protocol": "vless", "streamSettings": {"security":"tls", "tlsSettings": {"allowInsecure": True}}}]}) != 0
 print("Privileged profile validation verified.")
 PY

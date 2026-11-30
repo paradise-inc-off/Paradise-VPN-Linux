@@ -4,6 +4,9 @@ import ipaddress
 import json
 import sys
 
+class ProfileError(ValueError):
+    pass
+
 MAX_BYTES = 8 * 1024 * 1024
 ROOT = {"remarks", "remark", "name", "ps", "log", "dns", "routing", "policy",
         "inbounds", "outbounds", "transport", "stats", "observatory",
@@ -20,64 +23,77 @@ def unique(items):
     for key, value in items:
         normalized = key.casefold()
         if normalized in keys:
-            raise ValueError("duplicate field")
+            raise ProfileError("duplicate field")
         keys.add(normalized)
         result[key] = value
     return result
 
-SOCKET_FIELDS = {"domainStrategy", "tcpFastOpen", "tcpKeepAliveInterval",
-                 "tcpKeepAliveIdle", "tcpNoDelay", "dialerProxy"}
+SOCKET_FIELDS = {name.casefold() for name in (
+    "domainStrategy", "tcpFastOpen", "tcpKeepAliveInterval", "tcpKeepAliveIdle",
+    "tcpNoDelay", "dialerProxy", "tcpCongestion", "tcpWindowClamp", "tcpMaxSeg",
+    "tcpUserTimeout", "tcpMptcp", "v6only", "addressPortStrategy", "happyEyeballs"
+)}
+SOCKET_DEFAULTS = {"mark": (0,), "interface": ("",), "tproxy": ("", "off"),
+                   "customsockopt": ([],), "penetrate": (False,), "acceptproxyprotocol": (False,)}
 
 def check(node):
     if isinstance(node, dict):
         for key, value in node.items():
             if key.casefold() in FORBIDDEN and not (key.casefold() == "allowinsecure" and value is False):
-                raise ValueError("unsupported field")
-            if key.casefold() == "sockopt" and (not isinstance(value, dict) or value.keys() - SOCKET_FIELDS):
-                raise ValueError("unsafe socket options")
+                raise ProfileError("unsupported field")
+            if key.casefold() == "sockopt":
+                if not isinstance(value, dict):
+                    raise ProfileError("unsafe socket options")
+                for option, setting in value.items():
+                    normalized = option.casefold()
+                    if normalized not in SOCKET_FIELDS and setting not in SOCKET_DEFAULTS.get(normalized, ()):
+                        raise ProfileError("unsafe socket options")
             check(value)
     elif isinstance(node, list):
         for item in node:
             check(item)
     elif isinstance(node, str) and node.casefold().startswith(("ext:", "ext-ip:", "ext-domain:")):
         if node.split(":", 2)[1] not in {"geoip.dat", "geosite.dat"}:
-            raise ValueError("untrusted external geodata")
+            raise ProfileError("untrusted external geodata")
 
 def profile(payload):
     check(payload)
     if not isinstance(payload, dict) or payload.keys() - ROOT:
-        raise ValueError("unsupported root field")
+        raise ProfileError("unsupported root field")
     if payload.get("log") != {"access": "none", "error": "none", "loglevel": "warning"}:
-        raise ValueError("unsafe logging settings")
+        raise ProfileError("unsafe logging settings")
     inbounds = payload["inbounds"]
     if len(inbounds) != 1 or inbounds[0]["protocol"] != "tun":
-        raise ValueError("exactly one TUN inbound is required")
+        raise ProfileError("exactly one TUN inbound is required")
     inbound = inbounds[0]
     if set(inbound) - {"protocol", "tag", "port", "sniffing", "settings"} or inbound.get("port") != 0:
-        raise ValueError("unexpected TUN field")
+        raise ProfileError("unexpected TUN field")
     settings = inbound["settings"]
     if set(settings) - {"name", "desc", "mtu", "userLevel", "gateway", "autoSystemRoutingTable",
                         "autoOutboundsInterface", "autoSystemDnsToGateway"}:
-        raise ValueError("unexpected TUN setting")
+        raise ProfileError("unexpected TUN setting")
     if (settings.get("name") != "ParadiseVPN" or
         settings.get("autoSystemRoutingTable") != ["0.0.0.0/1", "128.0.0.0/1"] or
         settings.get("autoOutboundsInterface") != "auto" or settings.get("autoSystemDnsToGateway") is not True):
-        raise ValueError("unexpected TUN routes")
+        raise ProfileError("unexpected TUN routes")
     gateways = settings.get("gateway")
     if not isinstance(gateways, list) or len(gateways) != 1:
-        raise ValueError("one IPv4 gateway is required")
+        raise ProfileError("one IPv4 gateway is required")
     gateway = ipaddress.IPv4Interface(gateways[0])
     if gateway.network.prefixlen != 30 or gateway.ip not in ipaddress.IPv4Network("10.0.0.0/8"):
-        raise ValueError("unexpected gateway")
+        raise ProfileError("unexpected gateway")
     outbounds = payload["outbounds"]
     if not outbounds or any(item.get("protocol") not in OUTBOUND for item in outbounds):
-        raise ValueError("unsupported outbound")
+        raise ProfileError("unsupported outbound")
 
 try:
     data = sys.stdin.buffer.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
-        raise ValueError("profile too large")
+        raise ProfileError("profile too large")
     profile(json.loads(data, object_pairs_hook=unique))
+except ProfileError as error:
+    print(f"Xray profile rejected by the privileged helper: {error}", file=sys.stderr)
+    sys.exit(2)
 except (TypeError, KeyError, ValueError, IndexError, AttributeError, RecursionError):
     print("Xray profile rejected by the privileged helper", file=sys.stderr)
     sys.exit(2)

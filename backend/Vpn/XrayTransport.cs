@@ -34,7 +34,8 @@ public sealed class XrayTransport : IAsyncDisposable
             await StopAsync();
             using var document = JsonDocument.Parse(configJson);
             var config = JsonSerializer.Serialize(document.RootElement);
-            await ValidateAsync(config, cancellationToken);
+            await ValidateAsync("validate-profile", [], config, cancellationToken);
+            await ValidateAsync("xray", ["run", "-test", "-format", "json", "-c", "stdin:"], config, cancellationToken);
             var helper = Path.Combine(RuntimePath, "run-xray");
             const string installedHelper = "/usr/lib/paradise-vpn/tun-launch";
             var info = InstalledHelperMatches(installedHelper)
@@ -94,10 +95,11 @@ public sealed class XrayTransport : IAsyncDisposable
         finally { _gate.Release(); }
     }
 
-    private static async Task ValidateAsync(string config, CancellationToken cancellationToken)
+    private const string ProfileRejection = "Xray profile rejected by the privileged helper";
+
+    private static async Task ValidateAsync(string program, string[] arguments, string config, CancellationToken cancellationToken)
     {
-        using var process = Process.Start(StartInfo(Path.Combine(RuntimePath, "xray"),
-            ["run", "-test", "-format", "json", "-c", "stdin:"]))!;
+        using var process = Process.Start(StartInfo(Path.Combine(RuntimePath, program), arguments))!;
         var output = process.StandardOutput.ReadToEndAsync();
         var errors = process.StandardError.ReadToEndAsync();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -109,8 +111,17 @@ public sealed class XrayTransport : IAsyncDisposable
             await process.WaitForExitAsync(timeout.Token);
             if (process.ExitCode != 0)
             {
+                var diagnostics = await errors;
                 await output;
-                await errors;
+                if (program == "validate-profile")
+                {
+                    var reason = diagnostics.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                        .Select(line => line.Trim()).FirstOrDefault(IsProfileRejection);
+                    WriteLog(reason ?? ProfileRejection);
+                    throw new InvalidOperationException(AppLanguage.Text(
+                        "Профиль подписки не прошёл проверку безопасности. Откройте журнал приложения.",
+                        "The subscription profile did not pass security validation. See the application log."));
+                }
                 WriteLog("Xray configuration check failed.");
                 throw new InvalidOperationException(AppLanguage.Text("Xray отклонил профиль. Откройте журнал приложения.", "Xray rejected the profile. See the application log."));
             }
@@ -132,9 +143,14 @@ public sealed class XrayTransport : IAsyncDisposable
             return false;
         try
         {
-            using var installed = File.OpenRead(Path.Combine(directory, "xray"));
-            using var bundled = File.OpenRead(Path.Combine(RuntimePath, "xray"));
-            return SHA256.HashData(installed).AsSpan().SequenceEqual(SHA256.HashData(bundled));
+            foreach (var file in new[] { "xray", "run-xray", "validate-profile" })
+            {
+                using var installed = File.OpenRead(Path.Combine(directory, file));
+                using var bundled = File.OpenRead(Path.Combine(RuntimePath, file));
+                if (!SHA256.HashData(installed).AsSpan().SequenceEqual(SHA256.HashData(bundled)))
+                    return false;
+            }
+            return true;
         }
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
@@ -161,13 +177,16 @@ public sealed class XrayTransport : IAsyncDisposable
             {
                 if (line.Contains(" started", StringComparison.Ordinal) && line.Contains("core: Xray", StringComparison.Ordinal))
                     WriteLog("Xray started.");
-                else if (line == "Xray profile rejected by the privileged helper")
+                else if (IsProfileRejection(line))
                     WriteLog(line);
             }
         }
         catch (IOException) { }
         catch (ObjectDisposedException) { }
     }
+
+    private static bool IsProfileRejection(string line) => line.Length <= 160 &&
+        (line == ProfileRejection || line.StartsWith(ProfileRejection + ": ", StringComparison.Ordinal));
 
     private static void WriteLog(string message)
     {

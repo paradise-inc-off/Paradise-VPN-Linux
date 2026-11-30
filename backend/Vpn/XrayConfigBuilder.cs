@@ -15,6 +15,11 @@ public sealed class XrayConfigBuilder
 {
     private static readonly HashSet<string> ProxyProtocols = new(StringComparer.OrdinalIgnoreCase)
     { "vless", "vmess", "trojan", "shadowsocks", "hysteria", "hysteria2", "wireguard", "socks", "http" };
+    private static readonly HashSet<string> SubscriptionMetadata = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "description", "title", "id", "configName", "configId", "displayName", "serverName",
+        "updatedAt", "subscriptionId", "metadata", "meta"
+    };
     private static readonly Regex CountryPattern = new(@"(?:^|[\s_|-])(?<code>DE|NL|FI|SE|FR|GB|UK|US|PL|RU|CH|AT|CZ|BG|NO|EE|LV|LT)(?:$|[\s_|-])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
     private static string Identity(JsonObject profile) => "profile-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(profile.ToJsonString()))).ToLowerInvariant();
@@ -104,11 +109,13 @@ public sealed class XrayConfigBuilder
         if (dnsProfile != DnsProfile.Automatic) throw new InvalidOperationException(L("Для полных профилей выберите автоматический DNS. Замена серверного DNS не поддерживается.", "Complete profiles require automatic DNS; provider overrides are unsupported."));
         if (IsAutoName(Label(original) ?? location.Name)) ValidateAutoProfile(original);
         var root = (JsonObject)original.DeepClone();
+        foreach (var field in root.Select(pair => pair.Key).Where(SubscriptionMetadata.Contains).ToArray())
+            root.Remove(field);
         if (root["stats"] is null) root["stats"] = new JsonObject();
         root["log"] = new JsonObject { ["access"] = "none", ["error"] = "none", ["loglevel"] = "warning" };
         AdaptInbounds(root, domainRoutingEnabled && domainRules is { Count: > 0 });
         ApplyOverlays(root, applicationRoutingMode, selectedProcesses, domainRoutingEnabled, domainRoutingWhitelist, domainRules);
-        foreach (var property in original.Where(p => p.Key is not "inbounds" and not "routing" and not "outbounds" and not "log"))
+        foreach (var property in original.Where(p => !SubscriptionMetadata.Contains(p.Key) && p.Key is not "inbounds" and not "routing" and not "outbounds" and not "log"))
             if (!JsonNode.DeepEquals(property.Value, root[property.Key])) throw new InvalidOperationException(L($"Адаптация изменила защищённое поле {property.Key}. Подключение отменено.", $"Adaptation changed protected field: {property.Key}."));
         if (!JsonNode.DeepEquals(original["outbounds"], root["outbounds"]))
             EnsureOnlyAddedFreedom(original["outbounds"] as JsonArray, root["outbounds"] as JsonArray);
