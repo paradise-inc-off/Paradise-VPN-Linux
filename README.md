@@ -63,7 +63,7 @@ APPIMAGE_RUNTIME=/path/to/runtime-x86_64 bin/package
 
 Используйте официальный [AppImage Type 2 Runtime](https://github.com/AppImage/type2-runtime/releases/tag/continuous). Для сборки с SDK вне PATH задайте `DOTNET_SDK=/path/to/dotnet`. По умолчанию пакет берёт .NET Runtime из `/usr/share/dotnet`. Переопределить путь можно через `DOTNET_RUNTIME_ROOT`. Рядом с AppImage создаётся файл SHA-256.
 
-Релизная сборка прогоняет `ParadiseVPN.dll` через Obfuscar из локального манифеста .NET. Приложение сохраняет совместимость JSON-моделей API и файлов сессий. Карта имён остаётся в локальном каталоге `build/obfuscated/`. Подпишите AppImage командой `bin/sign-release /путь/к/закрытому-ключу.pem`. В релизе GitHub с тегом `v<Version>` разместите AppImage, `.AppImage.sig` и `.AppImage.sha256` из `dist/`. Закрытый ключ хранится отдельно от проекта. Публичный ключ находится в `backend/Resources/update-public.pem`.
+Подпишите AppImage командой `bin/sign-release /путь/к/закрытому-ключу.pem`. В релизе GitHub с тегом `v<Version>` разместите AppImage, `.AppImage.sig` и `.AppImage.sha256` из `dist/`. Закрытый ключ хранится отдельно от проекта. Публичный ключ находится в `backend/Resources/update-public.pem`.
 
 ## Лицензия
 
@@ -73,7 +73,7 @@ APPIMAGE_RUNTIME=/path/to/runtime-x86_64 bin/package
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 При публикации AppImage предоставьте соответствующие исходники для той же
-версии, включая скрипты сборки и обфускации. Закрытый ключ подписи в публикацию
+версии, включая скрипты сборки. Закрытый ключ подписи в публикацию
 не входит.
 
 ## Официальные ресурсы

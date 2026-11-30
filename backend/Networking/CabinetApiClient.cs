@@ -441,10 +441,7 @@ public sealed class CabinetApiClient
             ? path
             : (path.Contains('?') ? $"{path}&subscription_id={subscriptionId.Value}" : $"{path}?subscription_id={subscriptionId.Value}");
 
-    // Obfuscar can rename compiler-generated anonymous types and remove their
-    // constructor parameter metadata. System.Text.Json then cannot serialize
-    // request bodies in release builds. Dictionary payloads have stable JSON
-    // keys and remain safe after obfuscation.
+    // The cabinet API expects the explicit JSON keys passed by each caller.
     private static Dictionary<string, object?> JsonBody(params (string Name, object? Value)[] properties)
     {
         var body = new Dictionary<string, object?>(properties.Length, StringComparer.Ordinal);

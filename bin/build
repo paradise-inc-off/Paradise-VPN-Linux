@@ -8,13 +8,5 @@ export NUGET_PACKAGES="${NUGET_PACKAGES:-$project/build/nuget}"
 mkdir -p build/native build/self
 (cd build/native && qmake6 ../../ui/paradise-vpn.pro && make -j"${JOBS:-4}")
 "${DOTNET_SDK:-dotnet}" publish backend -c Release -o build/self --nologo
-"${DOTNET_SDK:-dotnet}" tool restore
-rm -f build/obfuscated/ParadiseVPN.dll
-DOTNET_ROLL_FORWARD=Major "${DOTNET_SDK:-dotnet}" tool run obfuscar.console backend/obfuscar.xml
-test -s build/obfuscated/ParadiseVPN.dll
-if cmp -s build/self/ParadiseVPN.dll build/obfuscated/ParadiseVPN.dll; then
-    echo "Obfuscar output is identical to the original assembly" >&2
-    exit 1
-fi
 if [[ ! -d web/node_modules ]]; then npm ci --prefix web; fi
 npm run build --prefix web > build/vite.log
