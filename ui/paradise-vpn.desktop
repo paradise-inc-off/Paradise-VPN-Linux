@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Paradise VPN
+Comment=VPN client for Paradise VPN
+Comment[ru]=Клиент Paradise VPN
+Exec=paradise-vpn
+Icon=paradise-vpn
+Terminal=false
+Categories=Network;Security;
+StartupWMClass=paradise-vpn

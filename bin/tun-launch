@@ -1,0 +1,8 @@
+#!/bin/bash
+set -eu
+[[ $EUID == 0 && $# == 0 && ${PKEXEC_UID:-} =~ ^[0-9]+$ && $PKEXEC_UID != 0 ]]
+uid=$PKEXEC_UID
+gid=$(/usr/bin/id -g "$uid")
+exec /usr/bin/setpriv --reuid "$uid" --regid "$gid" --init-groups --reset-env \
+    --bounding-set=-all,+net_admin,+net_raw --inh-caps=-all,+net_admin,+net_raw \
+    --ambient-caps=-all,+net_admin,+net_raw --no-new-privs -- /usr/lib/paradise-vpn/run-xray tun

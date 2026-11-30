@@ -1,0 +1,64 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/bin:/bin LC_ALL=C
+directory=$(cd -- "$(dirname -- "$0")" && pwd -P)
+export XRAY_LOCATION_ASSET="$directory"
+
+[[ $EUID != 0 && ${1:-} == tun && $# == 1 ]]
+IFS= read -r -n 8388609 config
+[[ ${#config} -le 8388608 ]]
+"$directory/validate-profile" <<< "$config"
+exec 3<&0
+exec 4>"/run/user/$UID/paradise-vpn-tun.lock"
+/usr/bin/flock -n 4
+
+table="paradise_vpn_$UID"
+core=
+watcher=
+lease=
+guard=0
+stop() {
+    if [[ -n $watcher ]]; then kill -TERM "$watcher" 2>/dev/null || true; fi
+    if [[ -n $core ]]; then
+        kill -TERM "$core" 2>/dev/null || true
+        ( sleep 3; kill -KILL "$core" 2>/dev/null || true ) &
+        deadline=$!
+        wait "$core" 2>/dev/null || true
+        kill "$deadline" 2>/dev/null || true
+        wait "$deadline" 2>/dev/null || true
+    fi
+    if [[ -n $lease ]]; then kill -TERM "$lease" 2>/dev/null || true; wait "$lease" 2>/dev/null || true; fi
+    if [[ $guard == 1 ]]; then /usr/bin/nft destroy table inet "$table" || true; fi
+}
+trap stop EXIT
+trap 'exit 143' TERM INT HUP
+
+# A dead supervisor stops refreshing the lease, so IPv6 recovers even after SIGKILL.
+guard=1
+/usr/bin/nft -f /dev/stdin <<RULES
+destroy table inet $table
+table inet $table {
+    set ipv6_lease { type nf_proto; flags timeout; timeout 8s; elements = { ipv6 }; }
+    chain egress { type filter hook output priority -100; policy accept; oifname != "lo" meta nfproto @ipv6_lease drop; }
+    chain routed { type filter hook forward priority -100; policy accept; meta nfproto @ipv6_lease drop; }
+}
+RULES
+parent=$BASHPID
+(
+    while sleep 2 && kill -0 "$parent" 2>/dev/null; do
+        /usr/bin/nft -f /dev/stdin <<RULES || exit 1
+delete element inet $table ipv6_lease { ipv6 }
+add element inet $table ipv6_lease { ipv6 }
+RULES
+    done
+) &
+lease=$!
+
+"$directory/xray" run -format json -c stdin: <<< "$config" 3<&- 4>&- &
+core=$!
+unset config
+(
+    while IFS= read -r -u 3; do :; done
+) &
+watcher=$!
+wait -n "$core" "$watcher" "$lease"

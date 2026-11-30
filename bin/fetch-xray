@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+version=$(cat runtime/VERSION)
+archive=$(mktemp)
+trap 'rm -f -- "$archive"' EXIT
+curl --fail --location --silent --show-error \
+    "https://github.com/XTLS/Xray-core/releases/download/v$version/Xray-linux-64.zip" -o "$archive"
+printf '%s  %s\n' b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82 "$archive" | sha256sum -c -
+unzip -oj "$archive" xray geoip.dat geosite.dat LICENSE -d runtime
+chmod +x runtime/xray
+bin/rebuild-xray

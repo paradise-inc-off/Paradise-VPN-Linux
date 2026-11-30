@@ -1,0 +1,31 @@
+#!/bin/bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+testdata=$(mktemp -d)
+trap 'rm -rf -- "$testdata"' EXIT
+export XDG_DATA_HOME="$testdata"
+export DOTNET_CLI_HOME="${DOTNET_CLI_HOME:-$PWD/build/dotnet-home}"
+for script in bin/*; do
+    if head -1 "$script" | grep -q 'sh$'; then bash -n "$script"; fi
+done
+"${DOTNET_SDK:-dotnet}" run --project tests/Checks.csproj -c Release
+python3 -I -S - <<'PY'
+import json, subprocess
+
+profile = {
+    "log":{"access":"none","error":"none","loglevel":"warning"},
+    "inbounds":[{"protocol":"tun","port":0,"settings":{
+        "name":"ParadiseVPN","gateway":["10.89.0.1/30"],
+        "autoSystemRoutingTable":["0.0.0.0/1","128.0.0.0/1"],
+        "autoOutboundsInterface":"auto","autoSystemDnsToGateway":True}}],
+    "outbounds":[{"protocol":"freedom"}]
+}
+
+def check(candidate):
+    return subprocess.run(["bin/validate-profile"], input=json.dumps(candidate), text=True, capture_output=True).returncode
+
+assert check(profile) == 0
+assert check({**profile, "unexpected": True}) != 0
+assert check({**profile, "log": {}}) != 0
+print("Privileged profile validation verified.")
+PY

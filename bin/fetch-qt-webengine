@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+directory="$PWD/build/qt-security-140"
+url=https://archive.archlinux.org/packages/q/qt6-webengine/qt6-webengine-6.140.0-2-x86_64.pkg.tar.zst
+mkdir -p "$directory"
+archive="$directory/webengine.pkg.tar.zst"
+curl -fsSL --retry 2 "$url" -o "$archive"
+curl -fsSL --retry 2 "$url.sig" -o "$archive.sig"
+printf '%s  %s\n' 4aa582cb30003a8f4dfb30341900c14fc8831a6420e93d8c529617314d57650e "$archive" | sha256sum -c -
+gpg --batch --yes --dearmor -o "$directory/arch-release.gpg" /usr/share/pacman/keyrings/archlinux.gpg
+gpgv --keyring "$directory/arch-release.gpg" "$archive.sig" "$archive"
+bsdtar -xf "$archive" -C "$directory"

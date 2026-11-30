@@ -1,0 +1,32 @@
+#!/bin/bash
+set -eu
+cd -- "$(dirname -- "$0")/.."
+authorize=(sudo)
+case "${1:-}" in
+    "") ;;
+    --graphical) authorize=(pkexec --disable-internal-agent) ;;
+    *) echo "Usage: $0 [--graphical]" >&2; exit 2 ;;
+esac
+[[ $(id -u) != 0 ]]
+temp=$(mktemp -d)
+trap 'rm -rf -- "$temp"' EXIT
+cat > "$temp/org.paradisevpn.tun.policy" <<'POLICY'
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <action id="org.paradisevpn.tun">
+    <description>Start Paradise VPN TUN</description>
+    <message>Authenticate to start Paradise VPN TUN</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/paradise-vpn/tun-launch</annotate>
+  </action>
+</policyconfig>
+POLICY
+"${authorize[@]}" /bin/bash -c '
+    set -eu
+    cd -- "$2"
+    /usr/bin/install -d -m755 /usr/lib/paradise-vpn
+    /usr/bin/install -m755 bin/tun-launch bin/run-xray bin/validate-profile runtime/xray /usr/lib/paradise-vpn/
+    /usr/bin/install -m644 runtime/geoip.dat runtime/geosite.dat /usr/lib/paradise-vpn/
+    /usr/bin/install -m644 "$1/org.paradisevpn.tun.policy" /usr/share/polkit-1/actions/
+    /usr/bin/rm -f -- /etc/polkit-1/rules.d/49-paradise-vpn-tun.rules
+' bash "$temp" "$PWD"

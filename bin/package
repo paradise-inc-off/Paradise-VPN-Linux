@@ -1,0 +1,92 @@
+#!/bin/bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+: "${APPIMAGE_RUNTIME:?Set APPIMAGE_RUNTIME to the official type2 runtime-x86_64 executable}"
+printf '%s  %s\n' 617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46 "$APPIMAGE_RUNTIME" | sha256sum -c -
+[[ $(uname -m) == x86_64 ]]
+appdir=$PWD/build/AppDir
+dotnet_root=${DOTNET_RUNTIME_ROOT:-/usr/share/dotnet}
+qt_plugins=$(qmake6 -query QT_INSTALL_PLUGINS)
+webengine_root="${QT_WEBENGINE_ROOT:-$PWD/build/qt-security-140/usr}"
+test -f "$webengine_root/lib/libQt6WebEngineCore.so.6"
+test -f runtime/xray-build.txt
+go version -m runtime/xray | grep -F 'go1.27.4' >/dev/null
+
+rm -rf -- "$appdir"
+mkdir -p "$appdir"/usr/{bin,lib,libexec,translations,resources,plugins/platforms,share/licenses} dist
+install -m755 bin/AppRun "$appdir/AppRun"
+install -m644 ui/paradise-vpn.desktop "$appdir/paradise-vpn.desktop"
+install -m644 ui/paradise-vpn.png "$appdir/paradise-vpn.png"
+ln -sfn paradise-vpn.png "$appdir/.DirIcon"
+install -m755 build/native/paradise-vpn "$appdir/usr/bin/paradise-vpn"
+install -m644 ui/paradise-vpn.png "$appdir/usr/bin/paradise-vpn.png"
+mkdir -p "$appdir/usr/bin/web"
+cp -a web/dist/. "$appdir/usr/bin/web/"
+mkdir -p "$appdir/usr/bin/backend/Xray" "$appdir/usr/bin/dotnet"
+install -m644 build/obfuscated/ParadiseVPN.dll build/self/ParadiseVPN.{deps.json,runtimeconfig.json} "$appdir/usr/bin/backend/"
+install -m755 runtime/xray bin/run-xray bin/validate-profile "$appdir/usr/bin/backend/Xray/"
+install -m644 runtime/{geoip.dat,geosite.dat,LICENSE,VERSION,xray-build.txt} "$appdir/usr/bin/backend/Xray/"
+cp -a "$dotnet_root"/{dotnet,host,shared} "$appdir/usr/bin/dotnet/"
+install -m755 "$webengine_root/lib/qt6/QtWebEngineProcess" "$appdir/usr/libexec/"
+cp -a "$webengine_root/share/qt6/resources/." "$appdir/usr/resources/"
+cp -a "$webengine_root/share/qt6/translations/qtwebengine_locales" "$appdir/usr/translations/"
+install -m755 "$qt_plugins"/platforms/{libqoffscreen,libqxcb,libqwayland}.so "$appdir/usr/plugins/platforms/"
+
+for group in xcbglintegrations wayland-graphics-integration-client wayland-shell-integration wayland-decoration-client; do
+    if [[ -d $qt_plugins/$group ]]; then
+        mkdir -p "$appdir/usr/plugins/$group"
+        cp -a "$qt_plugins/$group/"*.so "$appdir/usr/plugins/$group/"
+    fi
+done
+
+# Keep the loader, glibc and graphics-driver stack tied to the host.
+{
+    LD_LIBRARY_PATH="$webengine_root/lib" ldd "$appdir/usr/bin/paradise-vpn" "$appdir/usr/libexec/QtWebEngineProcess" "$appdir"/usr/plugins/*/*.so
+} | awk '$1 !~ /^\// && /=> \/.*\(/ {
+    path = $0
+    sub(/^.*=> /, "", path)
+    sub(/ \(0x[0-9a-f]+\)$/, "", path)
+    printf "%s\t%s\n", $1, path
+}' | sort -u | while IFS=$'\t' read -r name source; do
+    case "$name" in
+        /*|libc.so.*|libm.so.*|libdl.so.*|librt.so.*|libpthread.so.*|libresolv.so.*|libutil.so.*|ld-linux*|libGL*|libEGL*|libOpenGL*|libgbm*|libdrm*|libwayland*|libudev*) continue ;;
+    esac
+    install -m644 "$source" "$appdir/usr/lib/$name"
+    if [[ $source == "$webengine_root/"* ]]; then
+        printf '%s\t%s\n' "$name" "qt6-webengine 6.140.0-2" >> "$appdir/usr/share/licenses/native-components.tsv"
+    else
+        owner=$(pacman -Qqo "$(realpath "$source")" 2>/dev/null || true)
+        if [[ -n $owner ]]; then
+            printf '%s\t%s\n' "$name" "$(pacman -Q "$owner")" >> "$appdir/usr/share/licenses/native-components.tsv"
+            if [[ -d /usr/share/licenses/$owner && ! -d $appdir/usr/share/licenses/$owner ]]; then
+                cp -a "/usr/share/licenses/$owner" "$appdir/usr/share/licenses/"
+            fi
+        else
+            printf '%s\t%s\n' "$name" "unidentified" >> "$appdir/usr/share/licenses/native-components.tsv"
+        fi
+    fi
+done
+for nss in libsoftokn3.so libfreebl3.so libfreeblpriv3.so libnssckbi.so libnssdbm3.so; do
+    if [[ -f /usr/lib/$nss ]]; then
+        install -m644 "/usr/lib/$nss" "$appdir/usr/lib/$nss"
+        printf '%s\t%s\n' "$nss" "$(pacman -Q nss)" >> "$appdir/usr/share/licenses/native-components.tsv"
+    fi
+done
+install -m644 LICENSE.txt "$appdir/usr/share/licenses/ParadiseVPN.txt"
+install -m644 COPYRIGHT.md THIRD-PARTY-NOTICES.md "$appdir/usr/share/licenses/"
+bin/web-license-notices "$appdir/usr/share/licenses/web"
+for license in /usr/share/licenses/qt6-* /usr/share/licenses/dotnet-* /usr/share/licenses/common; do
+    if [[ -d $license ]]; then cp -a "$license" "$appdir/usr/share/licenses/"; fi
+done
+if [[ -d $webengine_root/share/licenses/qt6-webengine ]]; then
+    cp -a "$webengine_root/share/licenses/qt6-webengine" "$appdir/usr/share/licenses/"
+fi
+output=$PWD/dist/Paradise-VPN-Linux-x86_64.AppImage
+image=$(mktemp "$PWD/build/appimage.XXXXXXXX")
+trap 'rm -f -- "$image" "$image.squashfs"' EXIT
+mksquashfs "$appdir" "$image.squashfs" -noappend -root-owned -comp zstd -processors "${JOBS:-4}" -quiet -no-progress
+cat "$APPIMAGE_RUNTIME" "$image.squashfs" > "$image"
+chmod 755 "$image"
+mv -f -- "$image" "$output"
+(cd dist && sha256sum "${output##*/}" > "${output##*/}.sha256")
+ls -lh "$output"

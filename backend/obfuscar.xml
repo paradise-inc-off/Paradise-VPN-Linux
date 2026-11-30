@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Obfuscator>
+  <Var name="InPath" value="build/self" />
+  <Var name="OutPath" value="build/obfuscated" />
+  <Var name="KeepPublicApi" value="false" />
+  <Var name="HidePrivateApi" value="true" />
+  <Var name="HideStrings" value="true" />
+  <Var name="RenameProperties" value="false" />
+  <Var name="RenameEvents" value="false" />
+  <Var name="SkipGenerated" value="true" />
+  <Var name="XmlMapping" value="true" />
+  <Module file="$(InPath)/ParadiseVPN.dll">
+    <!-- Preserve the DTOs read by System.Text.Json and the on-disk session history. -->
+    <SkipNamespace name="ParadiseVPN.Core.Models*" />
+    <SkipType name="ParadiseVPN.Core.Services.SessionHistoryEntry" />
+    <!-- Constructor parameter names are part of the JSON reflection contract. -->
+    <SkipMethod type="*" name=".ctor" />
+  </Module>
+</Obfuscator>

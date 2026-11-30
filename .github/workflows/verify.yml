@@ -1,0 +1,27 @@
+name: Verify
+on:
+  pull_request:
+  push:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install .NET SDK
+        run: |
+          curl -fsSL https://dotnetcli.blob.core.windows.net/dotnet/Sdk/10.0.100/dotnet-sdk-10.0.100-linux-x64.tar.gz -o "$RUNNER_TEMP/dotnet.tar.gz"
+          mkdir "$RUNNER_TEMP/paradise-dotnet"
+          tar -xzf "$RUNNER_TEMP/dotnet.tar.gz" -C "$RUNNER_TEMP/paradise-dotnet"
+          echo "$RUNNER_TEMP/paradise-dotnet" >> "$GITHUB_PATH"
+      - name: Check backend and helper
+        run: |
+          bin/test
+          dotnet publish backend -c Release
+      - name: Check frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm audit --audit-level=high
+          npm run build

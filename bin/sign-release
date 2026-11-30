@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+key=${1:?Usage: bin/sign-release /path/to/private-release-key.pem}
+version=$(sed -n 's/.*<Version>\([0-9.]*\)<\/Version>.*/\1/p' backend/ParadiseVPN.csproj)
+name=Paradise-VPN-Linux-x86_64.AppImage
+image="dist/$name"
+digest=$(sha256sum "$image" | cut -d ' ' -f1)
+size=$(stat -c %s "$image")
+expected=$(openssl pkey -pubin -in backend/Resources/update-public.pem -outform DER | sha256sum)
+actual=$(openssl pkey -in "$key" -pubout -outform DER | sha256sum)
+[[ $expected == "$actual" ]]
+printf '%s\n' "$version" "$name" "$digest" "$size" | openssl dgst -sha256 -sign "$key" | base64 -w0 > "$image.sig.tmp"
+mv -f "$image.sig.tmp" "$image.sig"

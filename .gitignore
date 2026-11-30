@@ -1,0 +1,15 @@
+/backend/bin/
+/backend/obj/
+/build/
+/dist/
+/web/dist/
+/web/node_modules/
+/runtime/*
+!/runtime/VERSION
+/tests/bin/
+/tests/obj/
+.env
+.env.*
+*.key
+*.pfx
+*signing*.pem

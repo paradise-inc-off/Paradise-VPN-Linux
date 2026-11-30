@@ -1,0 +1,27 @@
+#!/usr/bin/python3 -IS
+"""Collect notices for the production packages resolved by the renderer lockfile."""
+import json
+from pathlib import Path
+import shutil
+import sys
+
+web = Path("web")
+target = Path(sys.argv[1])
+target.mkdir(parents=True, exist_ok=True)
+lock = json.loads((web / "package-lock.json").read_text(encoding="utf-8"))
+rows = ["Package\tVersion\tLicense\tSource"]
+for relative, metadata in sorted(lock["packages"].items()):
+    if not relative.startswith("node_modules/") or metadata.get("dev"):
+        continue
+    package = web / relative
+    if not package.is_dir() and metadata.get("optional"):
+        continue
+    info = json.loads((package / "package.json").read_text(encoding="utf-8"))
+    license_name = info.get("license", "see package notices")
+    rows.append("\t".join([info["name"], info["version"], str(license_name), metadata.get("resolved", "")]))
+    destination = target / (info["name"].replace("/", "__") + "@" + info["version"])
+    for notice in package.iterdir():
+        if notice.is_file() and notice.name.upper().startswith(("LICENSE", "COPYING", "NOTICE")):
+            destination.mkdir(exist_ok=True)
+            shutil.copyfile(notice, destination / notice.name)
+(target / "packages.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")

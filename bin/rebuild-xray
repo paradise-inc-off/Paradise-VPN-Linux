@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+project=$PWD
+work="$project/build/xray-source"
+mkdir -p "$work"
+curl -fsSL --retry 2 https://codeload.github.com/XTLS/Xray-core/tar.gz/676eaf6 -o "$work/source.tar.gz"
+printf '%s  %s\n' 06db12945258ab2d4fdc93c8e1b0453166cf879f91e8b9732473c78dfb53124a "$work/source.tar.gz" | sha256sum -c -
+tar xf "$work/source.tar.gz" --strip-components=1 -C "$work"
+cd "$work"
+export GOTOOLCHAIN=go1.27.4 CGO_ENABLED=0
+go mod edit -require=github.com/klauspost/compress@v1.20.2 \
+    -require=github.com/gorilla/websocket@v1.5.4-0.20240701034025-d67f41855da4 \
+    -require=golang.org/x/crypto@v0.59.0
+go build -mod=mod -trimpath -ldflags '-s -w -buildid=' -o xray ./main
+install -m755 xray "$project/runtime/xray"
+go version -m xray > "$project/runtime/xray-build.txt"
