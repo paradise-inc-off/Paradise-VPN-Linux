@@ -118,6 +118,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
     private ApplicationRoutingMode _applicationRoutingMode;
     private bool _isApplicationRoutingEnabled;
     private bool _domainRoutingEnabled;
+    private bool _blockAdsAndTrackers;
     private bool _domainRoutingWhitelist;
     private readonly List<string> _domainRules = [];
     private string _applicationSearchText = "";
@@ -146,6 +147,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
         if (!Enum.IsDefined(_applicationRoutingMode))
             _applicationRoutingMode = ApplicationRoutingMode.DirectBlockList;
         _domainRoutingEnabled = ReadPreferenceInt("DomainRoutingEnabled", 0) != 0;
+        _blockAdsAndTrackers = ReadPreferenceInt("BlockAdsAndTrackers", 0) != 0;
         _domainRoutingWhitelist = ReadPreferenceInt("DomainRoutingWhitelist", 0) != 0;
         foreach (var domain in ReadPreferenceString("DomainRoutingDomains", "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
@@ -285,6 +287,16 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
             WritePreferenceInt("ApplicationRoutingEnabled", value ? 1 : 0);
             OnPropertyChanged(nameof(ApplicationRoutingModeLabel));
             OnPropertyChanged(nameof(ApplicationRoutingSummary));
+        }
+    }
+
+    public bool BlockAdsAndTrackers
+    {
+        get => _blockAdsAndTrackers;
+        set
+        {
+            if (Set(ref _blockAdsAndTrackers, value))
+                WritePreferenceInt("BlockAdsAndTrackers", value ? 1 : 0);
         }
     }
 
@@ -920,7 +932,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
                 _subscriptionNodes,
                 IsDomainRoutingEnabled,
                 IsDomainWhitelist,
-                _domainRules);
+                _domainRules,
+                BlockAdsAndTrackers);
             await ConnectTransportAsync(config, cancellationToken);
             _lastTransportCheck = DateTimeOffset.UtcNow;
             ConnectionState = VpnConnectionState.Connected;
@@ -1544,7 +1557,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
                 _subscriptionNodes,
                 IsDomainRoutingEnabled,
                 IsDomainWhitelist,
-                _domainRules);
+                _domainRules,
+                BlockAdsAndTrackers);
             await ConnectTransportAsync(config, cancellationToken);
             _lastTransportCheck = DateTimeOffset.UtcNow;
             ConnectionState = VpnConnectionState.Connected;

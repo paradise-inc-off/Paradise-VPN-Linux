@@ -1,3 +1,6 @@
+using System.Text.Json.Nodes;
+using ParadiseVPN.Core.Models;
+using ParadiseVPN.Core.Vpn;
 using System.Net;
 using System.Text;
 using ParadiseVPN.Core.Networking;
@@ -85,6 +88,34 @@ try
 }
 catch (InvalidDataException) { }
 Console.WriteLine("Session generation and HTTP response limit verified.");
+
+const string profile = """
+    {
+      "remarks": "Test",
+      "dns": {"servers": ["1.1.1.1"]},
+      "outbounds": [{"tag": "proxy", "protocol": "vless", "settings": {"vnext": [{"address": "test.example", "port": 443}]}}],
+      "routing": {
+        "balancers": [{"tag": "default", "selector": ["p"]}],
+        "rules": [{"type": "field", "network": "tcp,udp", "balancerTag": "default"}]
+      }
+    }
+    """;
+var builder = new XrayConfigBuilder();
+var location = builder.ParseLocations(profile).Single();
+var baseline = JsonNode.Parse(builder.Build(profile, location))!;
+var filtered = JsonNode.Parse(builder.Build(profile, location, DnsProfile.Automatic,
+    ApplicationRoutingMode.DirectBlockList, null, blockAdsAndTrackers: true))!;
+var rules = filtered["routing"]!["rules"]!.AsArray();
+var block = filtered["outbounds"]!.AsArray().Last()!;
+if (rules.Count != 2 || rules[0]!["domain"]![0]!.GetValue<string>() != "geosite:category-ads-all" ||
+    block["protocol"]!.GetValue<string>() != "blackhole" ||
+    !JsonNode.DeepEquals(block["tag"], rules[0]!["outboundTag"]) ||
+    block["tag"]!.GetValue<string>().StartsWith("p", StringComparison.Ordinal) ||
+    !JsonNode.DeepEquals(baseline["routing"]!["rules"]![0], rules[1]) ||
+    !JsonNode.DeepEquals(baseline["routing"]!["balancers"], filtered["routing"]!["balancers"]) ||
+    !JsonNode.DeepEquals(baseline["dns"], filtered["dns"]))
+    throw new InvalidOperationException("Ad blocking changed provider routing or joined a balancer.");
+Console.WriteLine("Ad blocking rule and provider profile preservation verified.");
 
 sealed class Fixture(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
 {

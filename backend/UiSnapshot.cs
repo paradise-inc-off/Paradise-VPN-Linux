@@ -174,6 +174,7 @@ internal static class UiSnapshot
                     routingMode = (int)vm.ApplicationRoutingMode,
                     routingLabel = vm.ApplicationRoutingModeLabel,
                     routingSummary = vm.ApplicationRoutingSummary,
+                    blockAdsAndTrackers = vm.BlockAdsAndTrackers,
                     domainsEnabled = vm.IsDomainRoutingEnabled,
                     domainsWhitelist = vm.IsDomainWhitelist,
                     domains = vm.DomainRules,
