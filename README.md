@@ -70,3 +70,7 @@ TUN направляет IPv4 через Xray и блокирует внешни
   <b>Paradise VPN for Linux</b><br>
   Быстро. Удобно. Нативно.
 </p>
+
+## Trademark Policy
+
+See [TRADEMARKS.md](TRADEMARKS.md) for permitted uses of the Paradise VPN brand, including redistribution and third-party packaging.

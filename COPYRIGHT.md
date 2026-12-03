@@ -13,3 +13,5 @@ Paradise VPN names, logos, or other brand assets, including
 
 Third-party software and artwork remain subject to their respective licenses.
 See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+See [TRADEMARKS.md](TRADEMARKS.md) for permissions to use the Paradise VPN brand.
