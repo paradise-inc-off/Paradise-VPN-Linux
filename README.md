@@ -37,7 +37,7 @@ chmod +x dist/Paradise-VPN-Linux-x86_64.AppImage
 
 В среде без FUSE можно запустить с аргументом `--appimage-extract-and-run`.
 
-Войдите с учётной записью Paradise VPN и выберите локацию либо Auto. Приложение использует API кабинета и профили Remnawave XRAY_JSON из Windows-версии. Сеанс сохраняется через Secret Service при наличии `secret-tool` и работающего хранилища паролей. Иначе после перезапуска потребуется снова войти.
+Войдите с учётной записью Paradise VPN и выберите локацию либо Auto. Приложение использует API кабинета и готовые профили XRAY_JSON из Windows-версии. Сеанс сохраняется через Secret Service при наличии `secret-tool` и работающего хранилища паролей. Иначе после перезапуска потребуется снова войти.
 
 TUN направляет IPv4 через Xray и блокирует внешний IPv6 на время подключения. Для подключения нужны `/dev/net/tun`, `pkexec`, агент Polkit, `setpriv` настроенный `systemd-resolved`, `nftables`, `flock` и Python 3.
 

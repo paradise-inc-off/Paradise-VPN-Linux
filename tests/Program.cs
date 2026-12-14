@@ -116,6 +116,27 @@ if (rules.Count != 2 || rules[0]!["domain"]![0]!.GetValue<string>() != "geosite:
     !JsonNode.DeepEquals(baseline["dns"], filtered["dns"]))
     throw new InvalidOperationException("Ad blocking changed provider routing or joined a balancer.");
 Console.WriteLine("Ad blocking rule and provider profile preservation verified.");
+var mixedSelectors = profile.Replace("[\"p\"]", "[\"absent\", \"p\"]");
+var mixedLocation = builder.ParseLocations(mixedSelectors).Single();
+if (!XrayConfigBuilder.UsesBalancer(builder.Build(mixedSelectors, mixedLocation)) ||
+    XrayConfigBuilder.UsesBalancer("{}"))
+    throw new InvalidOperationException("Provider balancer detection failed.");
+Console.WriteLine("A profile can match any one of its balancer selectors.");
+
+var tlsProfile = profile.Replace("\"protocol\": \"vless\",", "\"protocol\": \"vless\", \"streamSettings\": {\"security\":\"tls\"},");
+var tlsLocation = builder.ParseLocations(tlsProfile).Single();
+var fragment = FragmentationOptions.Create(true, "1-3", "100-200", "10-20");
+var generated = JsonNode.Parse(builder.Build(tlsProfile, tlsLocation, DnsProfile.Automatic,
+    ApplicationRoutingMode.DirectBlockList, null, fragmentation: fragment))!;
+var mask = generated["outbounds"]![0]!["streamSettings"]!["finalmask"]!["tcp"]![0]!;
+if (mask["type"]!.GetValue<string>() != "fragment" ||
+    mask["settings"]!["packets"]!.GetValue<string>() != "1-3" ||
+    !JsonNode.DeepEquals(generated["routing"], baseline["routing"]) ||
+    FragmentationOptions.Create(true, "tlshello", "0-200", "10-20") is not null)
+    throw new InvalidOperationException("Fragmentation changed the provider routing or mishandled transport settings.");
+Console.WriteLine("Fragmentation and original provider routing verified.");
+
+
 
 sealed class Fixture(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
 {

@@ -119,6 +119,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
     private bool _isApplicationRoutingEnabled;
     private bool _domainRoutingEnabled;
     private bool _blockAdsAndTrackers;
+    private FragmentationOptions _fragmentation = FragmentationOptions.Default;
     private bool _domainRoutingWhitelist;
     private readonly List<string> _domainRules = [];
     private string _applicationSearchText = "";
@@ -148,6 +149,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
             _applicationRoutingMode = ApplicationRoutingMode.DirectBlockList;
         _domainRoutingEnabled = ReadPreferenceInt("DomainRoutingEnabled", 0) != 0;
         _blockAdsAndTrackers = ReadPreferenceInt("BlockAdsAndTrackers", 0) != 0;
+        _fragmentation = FragmentationOptions.Restore(ReadPreferenceString("Fragmentation", ""));
         _domainRoutingWhitelist = ReadPreferenceInt("DomainRoutingWhitelist", 0) != 0;
         foreach (var domain in ReadPreferenceString("DomainRoutingDomains", "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
@@ -287,6 +289,16 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
             WritePreferenceInt("ApplicationRoutingEnabled", value ? 1 : 0);
             OnPropertyChanged(nameof(ApplicationRoutingModeLabel));
             OnPropertyChanged(nameof(ApplicationRoutingSummary));
+        }
+    }
+
+    public FragmentationOptions Fragmentation
+    {
+        get => _fragmentation;
+        set
+        {
+            if (Set(ref _fragmentation, value))
+                WritePreferenceString("Fragmentation", value.Store());
         }
     }
 
@@ -933,7 +945,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
                 IsDomainRoutingEnabled,
                 IsDomainWhitelist,
                 _domainRules,
-                BlockAdsAndTrackers);
+                BlockAdsAndTrackers,
+                Fragmentation);
             await ConnectTransportAsync(config, cancellationToken);
             _lastTransportCheck = DateTimeOffset.UtcNow;
             ConnectionState = VpnConnectionState.Connected;
@@ -1558,7 +1571,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
                 IsDomainRoutingEnabled,
                 IsDomainWhitelist,
                 _domainRules,
-                BlockAdsAndTrackers);
+                BlockAdsAndTrackers,
+                Fragmentation);
             await ConnectTransportAsync(config, cancellationToken);
             _lastTransportCheck = DateTimeOffset.UtcNow;
             ConnectionState = VpnConnectionState.Connected;
@@ -1583,7 +1597,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         try
         {
+            var usesBalancer = XrayConfigBuilder.UsesBalancer(config);
             await _tunnel.ConnectAsync(config, cancellationToken);
+            if (usesBalancer)
+            {
+                DiagnosticsSummary = L("Ядро запущено. Доступность выходов проверяет Xray.", "Core started. Xray checks outbound availability.");
+                return;
+            }
             var available = await ConnectivityProbe.CheckAsync(cancellationToken);
             DiagnosticsSummary = available
                 ? L("HTTPS доступен. Маршрут определяется профилем; IP выхода отдельно не проверен.", "HTTPS is reachable. Profile routing applies; exit IP is not independently verified.")
