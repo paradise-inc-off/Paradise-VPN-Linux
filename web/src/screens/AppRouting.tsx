@@ -51,6 +51,9 @@ export function AppRoutingScreen({ state, onBack }: { state: AppState; onBack: (
           <Box sx={{ flex: 1 }} />
           <Button startIcon={<SyncRoundedIcon />} onClick={() => void call("refreshApps")} disabled={!state.settings.routing}>{t(state, "Обновить список", "Refresh list")}</Button>
         </Stack>
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
+          {t(state, "Правила сайтов имеют приоритет над приложениями. Пустой список не меняет маршруты.", "Site rules take priority over apps. An empty list does not change routes.")}
+        </Typography>
         <TextField
           value={query}
           onChange={(event) => setQuery(event.target.value)}

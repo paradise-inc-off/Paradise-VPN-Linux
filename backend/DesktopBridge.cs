@@ -185,7 +185,7 @@ internal sealed class DesktopBridge(MainViewModel viewModel)
                     await _viewModel.ActivatePromoAsync(Text(root, "code"));
                     break;
                 case "giftTab":
-                    _viewModel.SetGiftTab(Text(root, "tab"));
+                    await _viewModel.SetGiftTabAsync(Text(root, "tab"));
                     break;
                 case "giftPeriod":
                     _viewModel.SelectedGiftPeriodDays = Int(root, "days");

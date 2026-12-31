@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using ParadiseVPN.App;
 using ParadiseVPN.Core.Configuration;
 using ParadiseVPN.Core.Models;
 using ParadiseVPN.Core.Security;
@@ -54,7 +55,7 @@ public sealed class CabinetApiClient
         var generation = Volatile.Read(ref _sessionGeneration);
         var auth = await SendAsync<AuthResponse>(HttpMethod.Post, "cabinet/auth/email/login",
             new LoginRequest(email.Trim(), password), authorized: false, cancellationToken);
-        SetSession(auth, generation);
+        SetSession(auth, generation, newLogin: true);
         return auth;
     }
 
@@ -116,7 +117,7 @@ public sealed class CabinetApiClient
                 JsonBody(("token", token)), false, cancellationToken);
             if (string.IsNullOrWhiteSpace(auth.AccessToken))
                 return null;
-            SetSession(auth, generation);
+            SetSession(auth, generation, newLogin: true);
             return auth;
         }
         catch (CabinetApiException exception) when (exception.StatusCode is HttpStatusCode.Accepted)
@@ -222,21 +223,16 @@ public sealed class CabinetApiClient
 
     public async Task<GiftListResponse> GetGiftsListAsync(CancellationToken cancellationToken = default)
     {
+        var generation = Volatile.Read(ref _sessionGeneration);
         try
         {
             var items = await SendAsync<IReadOnlyList<UserGiftItem>>(HttpMethod.Get, "cabinet/gift/sent", null, true, cancellationToken);
             return new GiftListResponse { Items = items ?? [], Total = items?.Count ?? 0 };
         }
-        catch
+        catch (CabinetApiException exception) when (exception.StatusCode == HttpStatusCode.NotFound &&
+            generation == Volatile.Read(ref _sessionGeneration))
         {
-            try
-            {
-                return await SendAsync<GiftListResponse>(HttpMethod.Get, "cabinet/gift/my", null, true, cancellationToken);
-            }
-            catch
-            {
-                return new GiftListResponse { Items = [], Total = 0 };
-            }
+            return await SendAsync<GiftListResponse>(HttpMethod.Get, "cabinet/gift/my", null, true, cancellationToken);
         }
     }
 
@@ -343,15 +339,22 @@ public sealed class CabinetApiClient
         bool authorized,
         CancellationToken cancellationToken)
     {
-        var generation = Volatile.Read(ref _sessionGeneration);
-        var tokenAtStart = _session?.AccessToken;
-        using var response = await SendOnceAsync(method, path, body, authorized, cancellationToken);
-        if (response.StatusCode == HttpStatusCode.Unauthorized && authorized && _session is not null)
+        int generation;
+        StoredSession? session;
+        lock (_sessionGate)
         {
-            await RefreshAsync(tokenAtStart, generation, cancellationToken);
-            if (generation != Volatile.Read(ref _sessionGeneration))
-                throw new CabinetApiException("Сессия завершена. Войдите снова.", HttpStatusCode.Unauthorized);
-            using var retry = await SendOnceAsync(method, path, body, authorized, cancellationToken);
+            generation = _sessionGeneration;
+            session = authorized ? _session : null;
+        }
+        if (authorized && session is null) throw new SessionExpiredException();
+
+        using var response = await SendOnceAsync(method, path, body, session?.AccessToken, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.Unauthorized && session is not null)
+        {
+            var refreshed = await RefreshAsync(session, generation, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            EnsureCurrentSession(generation);
+            using var retry = await SendOnceAsync(method, path, body, refreshed.AccessToken, cancellationToken);
             return await ReadSessionResponseAsync(retry, generation, authorized, cancellationToken);
         }
 
@@ -360,6 +363,7 @@ public sealed class CabinetApiClient
 
     private async Task<JsonDocument> ReadSessionResponseAsync(HttpResponseMessage response, int generation, bool authorized, CancellationToken cancellationToken)
     {
+        if (authorized) EnsureCurrentSession(generation);
         var document = await ReadResponseAsync(response, cancellationToken);
         if (!authorized || generation == Volatile.Read(ref _sessionGeneration))
             return document;
@@ -367,65 +371,80 @@ public sealed class CabinetApiClient
         throw new OperationCanceledException("The response belongs to a closed session.");
     }
 
+    private void EnsureCurrentSession(int generation)
+    {
+        if (generation != Volatile.Read(ref _sessionGeneration))
+            throw new OperationCanceledException("The request belongs to a closed session.");
+    }
+
     private async Task<HttpResponseMessage> SendOnceAsync(
         HttpMethod method,
         string path,
         object? body,
-        bool authorized,
+        string? bearer,
         CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(method, path);
         if (body is not null)
             request.Content = JsonContent.Create(body, options: _json);
-        if (authorized && _session is { } session)
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+        if (bearer is not null)
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         return await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
     }
 
-    private async Task RefreshAsync(string? tokenAtStart, int generation, CancellationToken cancellationToken)
+    private async Task<StoredSession> RefreshAsync(StoredSession original, int generation, CancellationToken cancellationToken)
     {
         await _refreshLock.WaitAsync(cancellationToken);
         try
         {
-            var session = _session;
-            if (session is null || generation != Volatile.Read(ref _sessionGeneration))
-                throw new CabinetApiException("Сессия завершена. Войдите снова.", HttpStatusCode.Unauthorized);
-            if (tokenAtStart is not null && session.AccessToken != tokenAtStart)
-                return;
-
-            var refreshToken = session.RefreshToken;
-            try
+            StoredSession session;
+            lock (_sessionGate)
             {
-                using var response = await SendOnceAsync(HttpMethod.Post, "cabinet/auth/refresh",
-                    new RefreshRequest(refreshToken), false, cancellationToken);
-                var auth = await DeserializeResponseAsync<AuthResponse>(response, cancellationToken);
-                SetSession(auth, generation);
+                EnsureCurrentSession(generation);
+                session = _session ?? throw new SessionExpiredException();
+                if (!ReferenceEquals(session, original))
+                    return session;
             }
-            catch (CabinetApiException exception) when (exception.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+
+            // Once sent, the server may rotate the refresh token. Finish reading and
+            // saving the reply even if the request that triggered the refresh is canceled.
+            cancellationToken.ThrowIfCancellationRequested();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var response = await SendOnceAsync(HttpMethod.Post, "cabinet/auth/refresh",
+                new RefreshRequest(session.RefreshToken), session.RefreshToken, deadline.Token);
+            var payload = await BoundedHttpContent.ReadAsync(response.Content, 2 * 1024 * 1024, deadline.Token);
+            EnsureCurrentSession(generation);
+            if (!response.IsSuccessStatusCode)
             {
-                lock (_sessionGate)
+                // A gateway can also return 401/403, for example as an HTML block page.
+                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden &&
+                    TryReadError(payload) is not null)
                 {
-                    if (generation == _sessionGeneration)
+                    lock (_sessionGate)
                     {
+                        EnsureCurrentSession(generation);
                         ++_sessionGeneration;
                         _session = null;
                         _vault.Clear();
                     }
+                    throw new SessionExpiredException();
                 }
-                throw;
+                throw new CabinetApiException(AppLanguage.Text(
+                    $"Не удалось обновить сессию (HTTP {(int)response.StatusCode}). Повторите попытку.",
+                    $"Could not refresh the session (HTTP {(int)response.StatusCode}). Try again."), response.StatusCode);
             }
+
+            using var document = JsonDocument.Parse(payload);
+            var auth = Unwrap(document.RootElement).Deserialize<AuthResponse>(_json)
+                ?? throw new CabinetApiException("Сервер вернул пустой ответ.");
+            if (string.IsNullOrWhiteSpace(auth.RefreshToken))
+                auth = auth with { RefreshToken = session.RefreshToken };
+            return SetSession(auth, generation);
         }
         finally
         {
             _refreshLock.Release();
         }
-    }
-
-    private async Task<T> DeserializeResponseAsync<T>(HttpResponseMessage response, CancellationToken cancellationToken)
-    {
-        using var document = await ReadResponseAsync(response, cancellationToken);
-        return Unwrap(document.RootElement).Deserialize<T>(_json)
-            ?? throw new CabinetApiException("Сервер вернул пустой ответ.");
     }
 
     private static async Task<JsonDocument> ReadResponseAsync(HttpResponseMessage response, CancellationToken cancellationToken)
@@ -482,7 +501,7 @@ public sealed class CabinetApiClient
         return null;
     }
 
-    private void SetSession(AuthResponse auth, int generation)
+    private StoredSession SetSession(AuthResponse auth, int generation, bool newLogin = false)
     {
         if (string.IsNullOrWhiteSpace(auth.AccessToken) || string.IsNullOrWhiteSpace(auth.RefreshToken))
             throw new CabinetApiException("Сервер не вернул токены сессии.");
@@ -490,8 +509,11 @@ public sealed class CabinetApiClient
         {
             if (generation != _sessionGeneration)
                 throw new OperationCanceledException("Authentication was superseded.");
-            _session = new StoredSession(auth.AccessToken, auth.RefreshToken);
-            _vault.Save(_session);
+            if (newLogin) ++_sessionGeneration;
+            var session = new StoredSession(auth.AccessToken, auth.RefreshToken);
+            _session = session;
+            _vault.Save(session);
+            return session;
         }
     }
 }

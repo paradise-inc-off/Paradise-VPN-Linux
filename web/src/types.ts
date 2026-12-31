@@ -16,7 +16,7 @@ export interface LocationItem {
   automatic: boolean;
   flag: string;
   flagSrc: string;
-  flagHint?: string;
+  flagHint?: string | null;
   subtitle: string;
   protocol: string;
   quality: string;
@@ -60,7 +60,7 @@ export interface AppState {
     subtitle: string;
     flag: string;
     flagSrc: string;
-    flagHint?: string;
+    flagHint?: string | null;
     protocol: string;
     quality: string;
   };

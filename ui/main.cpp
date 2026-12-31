@@ -240,8 +240,10 @@ int main(int argc, char **argv)
             const auto state = object.value("state").toObject();
             const auto connection = state.value("connection").toObject();
             toggle->setText(connection.value("action").toString());
-            toggle->setEnabled(state.value("screen") == "shell" && !state.value("busy").toBool() &&
-                (connection.value("connected").toBool() || connection.value("canConnect").toBool()));
+            const auto phase = connection.value("state").toString();
+            toggle->setEnabled(state.value("screen") == "shell" && phase != "Disconnecting" &&
+                (phase == "Connecting" || connection.value("connected").toBool() ||
+                 (!state.value("busy").toBool() && connection.value("canConnect").toBool())));
         });
         trayMenu.addSeparator();
         trayMenu.addAction(QObject::tr("Quit"), &app, &QApplication::quit);

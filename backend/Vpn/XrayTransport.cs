@@ -9,8 +9,18 @@ using ParadiseVPN.Core.Configuration;
 
 namespace ParadiseVPN.Core.Vpn;
 
-public sealed class XrayTransport : IAsyncDisposable
+internal interface IVpnTransport : IAsyncDisposable
 {
+    bool IsRunning { get; }
+    Task ConnectAsync(string configJson, CancellationToken cancellationToken);
+    Task<bool> CheckRunningAsync();
+    Task<bool> CheckRouteAsync(ConnectivityProbe probe, CancellationToken token);
+    Task DisconnectAsync();
+}
+
+public sealed class XrayTransport : IVpnTransport
+{
+    public Task<bool> CheckRouteAsync(ConnectivityProbe probe, CancellationToken token) => probe.CheckAsync(token);
     public const string InterfaceName = "ParadiseVPN";
     private readonly SemaphoreSlim _gate = new(1, 1);
     private Process? _process;
@@ -22,20 +32,20 @@ public sealed class XrayTransport : IAsyncDisposable
 
     public async Task ConnectAsync(string configJson, CancellationToken cancellationToken)
     {
+        // A rejected replacement must leave the current tunnel untouched.
+        using var document = JsonDocument.Parse(configJson);
+        var config = JsonSerializer.Serialize(document.RootElement);
+        await ValidateAsync("validate-profile", [], config, cancellationToken);
+        await ValidateAsync("xray", ["run", "-test", "-format", "json", "-c", "stdin:"], config, cancellationToken);
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            if (IsRunning)
-                return;
+            await StopAsync();
+            cancellationToken.ThrowIfCancellationRequested();
             if (!Path.Exists("/dev/net/tun"))
                 throw new InvalidOperationException(AppLanguage.Text("Устройство /dev/net/tun недоступно.", "/dev/net/tun is unavailable."));
             if (InterfaceExists)
                 throw new InvalidOperationException(AppLanguage.Text("Интерфейс ParadiseVPN уже используется.", "The ParadiseVPN interface is already in use."));
-            await StopAsync();
-            using var document = JsonDocument.Parse(configJson);
-            var config = JsonSerializer.Serialize(document.RootElement);
-            await ValidateAsync("validate-profile", [], config, cancellationToken);
-            await ValidateAsync("xray", ["run", "-test", "-format", "json", "-c", "stdin:"], config, cancellationToken);
             var helper = Path.Combine(RuntimePath, "run-xray");
             const string installedHelper = "/usr/lib/paradise-vpn/tun-launch";
             var info = InstalledHelperMatches(installedHelper)
@@ -188,7 +198,7 @@ public sealed class XrayTransport : IAsyncDisposable
     private static bool IsProfileRejection(string line) => line.Length <= 160 &&
         (line == ProfileRejection || line.StartsWith(ProfileRejection + ": ", StringComparison.Ordinal));
 
-    private static void WriteLog(string message)
+    internal static void WriteLog(string message)
     {
         if (string.IsNullOrWhiteSpace(message))
             return;
@@ -216,22 +226,21 @@ public sealed class XrayTransport : IAsyncDisposable
     {
         if (_process is not { } process)
             return;
-        _process = null;
-        using (process)
+        try { process.StandardInput.Close(); }
+        catch (IOException) { }
+        if (!process.HasExited)
         {
-            try { process.StandardInput.Close(); }
-            catch (IOException) { }
-            if (process.HasExited)
-                return;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(7));
             try { await process.WaitForExitAsync(timeout.Token); }
             catch (OperationCanceledException)
             {
                 try { process.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) { }
-                catch (System.ComponentModel.Win32Exception) { }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception && process.HasExited) { }
+                await process.WaitForExitAsync();
             }
         }
+        _process = null;
+        process.Dispose();
     }
 
     [DllImport("libc", EntryPoint = "getuid")]

@@ -6,6 +6,9 @@ using System.Text;
 using ParadiseVPN.Core.Networking;
 using ParadiseVPN.Core.Security;
 
+var isolatedData = Directory.CreateTempSubdirectory("paradise-checks-");
+Environment.SetEnvironmentVariable("XDG_DATA_HOME", isolatedData.FullName);
+AppDomain.CurrentDomain.ProcessExit += (_, _) => isolatedData.Delete(recursive: true);
 Environment.SetEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS", null);
 var responseStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 var releaseResponse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -136,7 +139,8 @@ if (mask["type"]!.GetValue<string>() != "fragment" ||
     throw new InvalidOperationException("Fragmentation changed the provider routing or mishandled transport settings.");
 Console.WriteLine("Fragmentation and original provider routing verified.");
 
-
+await SessionRefreshChecks.RunAsync();
+await RegressionChecks.RunAsync();
 
 sealed class Fixture(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
 {

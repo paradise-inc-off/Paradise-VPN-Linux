@@ -17,10 +17,10 @@ public sealed record SessionHistoryEntry(
 /// Keeps a compact local history for the last 90 VPN sessions. The file contains
 /// only aggregate bytes, duration and selected location; no destinations or DNS data.
 /// </summary>
-public sealed class SessionHistoryService
+public sealed class SessionHistoryService(long accountId)
 {
     private const int MaxEntries = 90;
-    private readonly string _path = Path.Combine(AppOptions.DataDirectory, "session-history.json");
+    private readonly string _path = Path.Combine(AppOptions.DataDirectory, $"session-history-{accountId}.json");
     private readonly JsonSerializerOptions _json = new() { WriteIndented = true };
 
     public IReadOnlyList<SessionHistoryEntry> Load()

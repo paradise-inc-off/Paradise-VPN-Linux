@@ -13,7 +13,7 @@ internal static class UiSnapshot
 
     public static string State(MainViewModel vm, bool dark, bool useSystemAccent, string systemAccent)
     {
-        var selectedId = vm.SelectedLocation?.Id ?? "auto";
+        var selectedId = vm.SelectedLocation?.Id ?? "";
         var payload = new
         {
             type = "state",
@@ -48,7 +48,7 @@ internal static class UiSnapshot
                     id = selectedId,
                     name = vm.SelectedLocationName,
                     subtitle = vm.SelectedLocationSubtitle,
-                    automatic = vm.SelectedLocation?.IsAutomatic != false,
+                    automatic = vm.SelectedLocation?.IsAutomatic == true,
                     flag = vm.SelectedLocationFlag,
                     flagSrc = WebFlag(vm.SelectedLocationFlagAsset),
                     flagHint = vm.SelectedLocation?.Name,
@@ -161,7 +161,7 @@ internal static class UiSnapshot
                     balanceLabel = vm.BalanceFromPayText,
                     enoughBalance = vm.BalanceKopeks >= (long)Math.Round(vm.SelectedGiftPriceRubles * 100m),
                     periods = vm.GiftPeriodOptions.Select(item => new { days = item.PeriodDays, label = item.PeriodLabel, price = item.PriceFormatted }),
-                    mine = vm.MyGifts.Select(item => new { code = item.Code, description = item.Description, status = item.StatusLabel })
+                    mine = vm.MyGifts.Where(_ => vm.IsAuthenticated).Select(item => new { code = item.Code, description = item.Description, status = item.StatusLabel })
                 },
                 settings = new
                 {
